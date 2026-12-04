@@ -1,3 +1,13 @@
-{"name":"boutique","main":"worker.mjs","compatibility_date":"2026-12-03","d1_databases":[{"binding":"DB","database_name":"ab-trottinettes-16","database_id":"D1_DATABASE_ID_A_CONFIGURER"}]}
-
-
+{
+  "name": "boutique",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ab-trottinettes-16",
+      "database_id": "e04ced10-ba38-4ffc-b3d0-168b89b4d7e1"
+    }
+  ],
+  "account_id": "226569f1cb0ac6b46d1964483df5c625"
+}
