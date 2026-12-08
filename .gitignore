@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+*.sqlite
+*.sqlite-*
+.env*
+*.log
+*private*.txt
+.wrangler/

@@ -1,0 +1,14 @@
+{
+  "name": "ab-trottinettes-16",
+  "version": "2.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node local.mjs",
+    "test": "node build.mjs && node verification.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

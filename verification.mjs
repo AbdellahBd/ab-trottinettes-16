@@ -1,0 +1,140 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import worker from './dist/server/index.js';
+const db=new DatabaseSync(':memory:');db.exec(fs.readFileSync('drizzle/0000_store.sql','utf8'));
+function statement(s,v=[]){const run=()=>db.prepare(s).run(...v);return{bind:(...x)=>statement(s,x),all:()=>({results:db.prepare(s).all(...v)}),first:()=>db.prepare(s).get(...v),run:()=>({meta:run()})}}
+db.exec("ALTER TABLE products ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'");
+db.exec("CREATE TABLE pro_movements(id TEXT PRIMARY KEY,product TEXT,qty INTEGER,reason TEXT,created TEXT)");
+const env={LOCAL_ADMIN:true,DEMO:true,DB:{prepare:statement,batch:ss=>{db.exec('BEGIN');try{const res=ss.map(s=>s.run());db.exec('COMMIT');return res}catch(e){db.exec('ROLLBACK');throw e}}}};
+const origin="https://test.example";async function api(b,admin=false){const h={origin};if(admin){h["oai-authenticated-user-id"]="local-owner";h["oai-authenticated-user-email"]="sync-owner"}const r=await worker.fetch(new Request(origin+"/api/store",{headers:h,method:b?"POST":"GET",body:b?JSON.stringify(b):undefined}),env);return {status:r.status,...await r.json()}}
+const stock=async()=> (await api()).products[0].stock;
+const start=await stock();const order={action:'order',id:crypto.randomUUID(),customer:'Test',phone:'0550000000',mode:'Retrait',lines:[{id:'city',qty:1,price:69000}]};
+assert.equal((await api(order)).status,200);assert.equal(await stock(),start-1);await api(order);assert.equal(await stock(),start-1);
+assert.equal((await api({action:'status',id:order.id,status:'Annulée'})).status,403);assert.equal((await api()).orders.length,0);
+assert.equal((await api({...order,id:crypto.randomUUID(),lines:[...order.lines,{id:'lock',qty:99,price:3900}]})).status,409);assert.equal(await stock(),start-1);
+assert.equal((await api({action:'status',id:order.id,status:'Annulée'},true)).status,200);assert.equal(await stock(),start);assert.equal((await api(null,true)).orders.length,1);
+for(const path of ['/','/shop.js','/style.css','/photos/pro.png'])assert.equal((await worker.fetch(new Request(origin+path),env)).status,200);
+console.log("Catalogue, assets, order, retry, rollback, cancellation and admin authorization OK");
+
+const png='data:image/png;base64,iVBORw0KGgo=';
+const created=await api({action:'product',name:'Test photo',category:'Trottinettes',detail:'Fiche complète',photo:png,price:1000,stock:7,meta:{brand:'Test',cost:'500',supplier:'Privé',photos:[png],published:true}},true);
+assert.equal(created.status,200);
+const createdProduct=(await api(null,true)).products.find(p=>p.name==='Test photo');
+assert.equal(createdProduct.photo,png);
+assert.equal(JSON.parse(createdProduct.meta).photos.length,1);
+const publicProduct=(await api()).products.find(p=>p.name==='Test photo');
+assert.equal(JSON.parse(publicProduct.meta).cost,undefined);
+assert.equal(JSON.parse(publicProduct.meta).supplier,undefined);
+assert.equal((await api({action:'product',id:createdProduct.id,original:7,name:createdProduct.name,category:'Trottinettes',detail:'Updated',photo:png,price:1000,stock:7,meta:{published:false}},true)).status,200);
+assert.equal((await api()).products.some(p=>p.id===createdProduct.id),false);
+console.log('Photos, confidential purchase information and draft visibility OK');
+
+const {createPro}=await import("./pro.mjs");
+const pro=createPro(db);
+async function local(b,authenticated=true){const headers={origin};if(authenticated)headers["oai-authenticated-user-id"]="local-owner";const r=await pro(new Request(origin+"/api/pro",{method:b?"POST":"GET",headers,body:b?JSON.stringify(b):undefined}));return {status:r.status,...await r.json()}}
+assert.equal((await local(null,false)).status,403);
+const initial=(await api()).products.find(p=>p.id==="city").stock;
+const ticket={action:"sale",id:crypto.randomUUID(),customer:"Test",items:[{id:"city",qty:1}]};
+assert.equal((await local(ticket)).status,200);
+assert.equal((await local(ticket)).status,200);
+assert.equal((await api()).products.find(p=>p.id==="city").stock,initial-1);
+assert.equal((await local({action:"movement",product:"city",qty:-9999,reason:"Test"})).status,400);
+assert.equal((await local({action:"movement",product:"city",qty:1,reason:"Réassort"})).status,200);
+assert.equal((await local()).sales.length,1);
+assert.equal((await local({action:"contact",kind:"Fournisseur",name:"Test"})).status,200);
+assert.equal((await local({action:"expense",label:"Test",amount:150})).status,200);
+assert.equal((await local({action:"service",customer:"Test",article:"Trottinette",description:"Diagnostic"})).status,200);
+console.log("Pro: sale, retry, stock movement, expense, contact, SAV and access OK");
+
+db.exec("CREATE TABLE transfers(id TEXT PRIMARY KEY)");
+const hosted={...env,LOCAL_ADMIN:false,AB_SYNC_KEY:"test-key-only-for-in-memory-check-1234"};
+const syncHeaders={Authorization:"Bearer "+hosted.AB_SYNC_KEY};
+const remoteProduct={id:"remote-test",name:"Remote test",category:"Trottinettes",detail:"Test",photo:"city",price:1000,meta:'{"cost":"500","supplier":"Secret"}'};
+const payload={action:"transfer",id:"transfer-test",product:remoteProduct,qty:3};
+async function remote(body,authorized=true){const r=await worker.fetch(new Request(origin+"/api/sync",{method:body?"POST":"GET",headers:authorized?syncHeaders:{},body:body?JSON.stringify(body):undefined}),hosted);return {status:r.status,...await r.json()}}
+assert.equal((await remote(payload,false)).status,403);
+assert.equal((await remote(payload)).status,200);
+assert.equal((await remote(payload)).status,200);
+assert.equal((await remote()).stock.find(p=>p.id==="remote-test").stock,3);
+assert.equal(JSON.parse(db.prepare("SELECT meta FROM products WHERE id=?").get("remote-test").meta).cost,undefined);
+const webOrder={action:"order",id:crypto.randomUUID(),customer:"Test client",phone:"0550000000",mode:"Retrait",lines:[{id:"remote-test",qty:1,price:1000}]};
+const publicOrder=await worker.fetch(new Request(origin+"/api/store",{method:"POST",headers:{origin},body:JSON.stringify(webOrder)}),hosted);
+assert.equal(publicOrder.status,200);
+assert.equal((await remote()).stock.find(p=>p.id==="remote-test").stock,2);
+assert.equal((await remote({action:"status",id:webOrder.id,status:"Annulée"})).status,200);
+assert.equal((await remote()).stock.find(p=>p.id==="remote-test").stock,3);
+console.log("Hosted sync: authentication, retry-safe transfer, order and cancellation OK");
+
+const replay=await remote({action:"status",id:webOrder.id,status:"Annulée"});
+assert.equal(replay.status,200);
+assert.equal((await remote()).stock.find(p=>p.id==="remote-test").stock,3);
+const spoof=await worker.fetch(new Request(origin+"/api/store",{headers:{"oai-authenticated-user-id":"sync-owner"}}),hosted);
+assert.equal((await spoof.json()).isAdmin,false);
+db.prepare("UPDATE products SET price=price+1000 WHERE id=?").run("remote-test");
+const retry=await worker.fetch(new Request(origin+"/api/store",{method:"POST",headers:{origin},body:JSON.stringify(webOrder)}),hosted);
+assert.equal(retry.status,200);
+assert.equal((await remote()).stock.find(p=>p.id==="remote-test").stock,3);
+const conflict=await worker.fetch(new Request(origin+"/api/store",{method:"POST",headers:{origin},body:JSON.stringify({...webOrder,customer:"Autre client"})}),hosted);
+assert.equal(conflict.status,409);
+const clean=new DatabaseSync(':memory:');clean.exec(fs.readFileSync('drizzle/0000_store.sql','utf8'));clean.exec(fs.readFileSync('drizzle/0001_sync.sql','utf8'));
+const cleanEnv={DB:{prepare:s=>({all:()=>({results:clean.prepare(s).all()})})}};
+const catalog=await worker.fetch(new Request(origin+"/api/store"),cleanEnv);
+assert.deepEqual((await catalog.json()).products,[]);
+console.log("Release checks: empty production catalogue, spoof protection, order and cancellation retry OK");
+
+const supplier=(await local()).contacts.find(x=>x.kind==="Fournisseur");
+const beforePurchase=(await api()).products.find(p=>p.id==="city").stock;
+const purchase={action:"purchase",id:crypto.randomUUID(),supplier:supplier.id,reference:"ACH-TEST",items:[{id:"city",qty:2,cost:25000}]};
+assert.equal((await local(purchase)).status,200);
+assert.equal((await local(purchase)).status,200);
+assert.equal((await api()).products.find(p=>p.id==="city").stock,beforePurchase+2);
+assert.equal((await local()).purchases.length,1);
+assert.equal((await local({...purchase,id:crypto.randomUUID(),items:[{id:"city",qty:3,cost:1000},{id:"unknown",qty:1,cost:1000}]})).status,400);
+assert.equal((await api()).products.find(p=>p.id==="city").stock,beforePurchase+2);
+assert.ok((await local()).movements.some(m=>m.reason==="Achat ACH-TEST"));
+assert.ok((await local()).movements.some(m=>m.reason==="Stock initial"));
+console.log("Inventory release checks: purchase, idempotency, rollback and journal OK");
+const sold=(await local()).sales[0];
+const billRequest={action:"invoice",source:"sale",sourceId:sold.id};
+assert.equal((await local(billRequest,false)).status,403);
+const bill=await local(billRequest);
+assert.equal(bill.status,200);
+assert.equal(JSON.parse(bill.snapshot).total,sold.total);
+assert.equal((await local(billRequest)).seq,bill.seq);
+assert.equal((await local({action:"invoice",source:"order",sourceId:webOrder.id})).status,400);
+const completed={...webOrder,id:crypto.randomUUID(),customer:"Client web",items:JSON.stringify([{name:"Casque",qty:2,price:1000}]),status:"Terminée",total:2000};
+db.prepare("INSERT INTO pro_remote VALUES(?,?)").run(completed.id,JSON.stringify(completed));
+const webBill=await local({action:"invoice",source:"web",sourceId:completed.id});
+assert.equal(webBill.seq,bill.seq+1);
+assert.equal(JSON.parse(webBill.snapshot).total,2000);
+db.prepare("UPDATE pro_sales SET customer='Client modifié' WHERE id=?").run(sold.id);
+assert.equal((await local(billRequest)).snapshot,bill.snapshot);
+assert.equal((await local()).invoices.length,2);
+console.log("Facturation : numérotation, réimpression, instantané, commande Internet et accès vérifiés.");
+// Regression: a real online order must remain visible through each desktop status.
+const isolated=new DatabaseSync(':memory:');
+isolated.exec(fs.readFileSync('drizzle/0000_store.sql','utf8'));
+isolated.exec("ALTER TABLE products ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'");
+const desktop=createPro(isolated);
+const actualFetch=globalThis.fetch;
+globalThis.fetch=async (url,opts={})=>{assert.equal(new URL(url).origin,origin);return worker.fetch(new Request(url,opts),hosted)};
+async function desk(b){const r=await desktop(new Request(origin+"/api/pro",{method:b?"POST":"GET",headers:{origin,"oai-authenticated-user-id":"local-owner"},body:b?JSON.stringify(b):undefined}));return{status:r.status,...await r.json()}}
+try{
+ const testOrder={...webOrder,id:crypto.randomUUID(),lines:[{id:"remote-test",qty:1,price:2000}]};
+ assert.equal((await worker.fetch(new Request(origin+"/api/store",{method:"POST",headers:{origin},body:JSON.stringify(testOrder)}),hosted)).status,200);
+ assert.equal((await desk({action:"configure",url:origin,key:hosted.AB_SYNC_KEY})).status,200);
+ const find=async()=> (await desk()).remote.find(o=>o.id===testOrder.id);
+ assert.equal((await find()).status,"Nouvelle");
+ assert.equal((await desk({action:"remoteStatus",id:testOrder.id,status:"Confirm\u00e9e"})).status,200);
+ assert.equal((await find()).status,"Confirm\u00e9e");
+ assert.equal((await desk({action:"remoteStatus",id:testOrder.id,status:"Termin\u00e9e"})).status,200);
+ assert.equal((await find()).status,"Termin\u00e9e");
+ assert.equal((await desk({action:"invoice",source:"web",sourceId:testOrder.id})).status,200);
+ assert.equal((await desk({action:"sync"})).status,200);
+ assert.equal((await desk()).remote.filter(o=>o.id===testOrder.id).length,1);
+ assert.equal(isolated.prepare("SELECT count(*) n FROM orders").get().n,0);
+ console.log("Desktop regression: received, confirmed, completed, retained, invoiced; no duplicate local order.");
+ const vm=await import("node:vm");const src=fs.readFileSync("shop/pro.js","utf8");
+ const fn=src.slice(src.indexOf("function combinedOrders("),src.indexOf("function renderUnifiedOrders("));
+ const merged=vm.runInNewContext(fn+'; combinedOrders(d)',{orders:[{id:"local",status:"Nouvelle",created:"2026-01-01"}],d:{remote:[{id:testOrder.id,status:"Termin\u00e9e",created:"2026-01-02"}]}});
+ assert.equal(merged.length,2);assert.equal(merged[0].source,"web");assert.equal(merged[0].status,"Termin\u00e9e");assert.equal(merged[1].source,"order");
+ console.log("Unified order view regression OK");
+}finally{globalThis.fetch=actualFetch}
