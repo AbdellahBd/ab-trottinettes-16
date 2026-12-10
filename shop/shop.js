@@ -8,11 +8,13 @@ let requestId=crypto.randomUUID();function change(id,d){const p=byId(id);if(!p)r
 function btn(label,fn,cls="outline"){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;return b}
 const meta=p=>JSON.parse(p.meta||"{}"), img=p=>p.photo.startsWith("data:image/")?p.photo:"/photos/"+p.photo+".png";
 $("sort").onchange=render; $("available").onchange=render;
+const cartSvg='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 3.5h3l2.2 11.2a1 1 0 0 0 1 .8h9.6a1 1 0 0 0 1-.8L21 7.5H6.3"/></svg>';
+let activeProductId=null;
 function render(){const f=$("filters");f.replaceChildren();for(const k of ["Tous",...categories])f.append(btn(k,()=>{filter=k;render()},"pill "+(filter===k?"selected":"")));
 const shown=products.filter(p=>meta(p).published!==false && (!$("available").checked || p.stock>0) && (filter==="Tous"||filter===p.category)&&(p.name+" "+p.detail+" "+(meta(p).brand||"")+" "+(meta(p).model||"")).toLowerCase().includes($("query").value.trim().toLowerCase()));
 if($("sort").value)shown.sort((a,b)=>$("sort").value==="asc"?a.price-b.price:b.price-a.price);$("results").textContent=shown.length+" article(s)";
-$("cards").innerHTML=shown.map(p=>'<article class="card"><div class="productimage"><img src="'+esc(img(p))+'" alt="'+esc(p.name)+'"><span class="stock '+(p.stock<=2?'low':'')+'">'+(p.stock===0?'Rupture':p.stock<=2?'Stock faible':'En stock')+'</span></div><div class="cardtext"><div class="type">'+(p.category==="Trottinettes"?"TROTTINETTE":"ACCESSOIRE")+'</div><h3>'+esc(p.name)+'</h3><p class="clamp">'+esc(p.detail)+'</p><button class="details" data-view="'+esc(p.id)+'">Voir la fiche</button><div class="cardfoot"><strong>'+money(p.price)+'</strong><button class="plus" data-id="'+esc(p.id)+'" aria-label="Ajouter '+esc(p.name)+' au panier" '+(!p.stock?'disabled':'')+'>+</button></div></div></article>').join("")||"<p>Aucun produit trouvé.</p>";
-for(const b of $("cards").querySelectorAll("button"))b.onclick=()=>{if(b.dataset.view){viewProduct(byId(b.dataset.view));return}const before=cart[b.dataset.id]||0;change(b.dataset.id,1);if(cart[b.dataset.id]>before)toast("Produit ajouté au panier")}}
+$("cards").innerHTML=shown.map(p=>'<article class="card" data-view="'+esc(p.id)+'"><div class="productimage"><img src="'+esc(img(p))+'" alt="'+esc(p.name)+'"><span class="stock '+(p.stock<=2?'low':'')+'">'+(p.stock===0?'Rupture':p.stock<=2?'Stock faible':'En stock')+'</span></div><div class="cardtext"><div class="type">'+(p.category==="Trottinettes"?"TROTTINETTE":"ACCESSOIRE")+'</div><h3>'+esc(p.name)+'</h3><p class="clamp">'+esc(p.detail)+'</p><span class="details">Voir la fiche</span><div class="cardfoot"><strong>'+money(p.price)+'</strong><div class="card-actions"><button type="button" class="buy-card" data-buy="'+esc(p.id)+'" '+(!p.stock?'disabled':'')+'>Acheter</button><button type="button" class="plus" data-id="'+esc(p.id)+'" aria-label="Ajouter '+esc(p.name)+' au panier" title="Ajouter au panier" '+(!p.stock?'disabled':'')+'>'+cartSvg+'</button></div></div></div></article>').join("")||"<p>Aucun produit trouvé.</p>";
+for(const card of $("cards").querySelectorAll(".card"))card.onclick=e=>{const buyBtn=e.target.closest("[data-buy]");if(buyBtn){e.stopPropagation();buyNow(byId(buyBtn.dataset.buy),1);return}const addBtn=e.target.closest("[data-id]");if(addBtn){e.stopPropagation();const before=cart[addBtn.dataset.id]||0;change(addBtn.dataset.id,1);if(cart[addBtn.dataset.id]>before)toast("Produit ajouté au panier");return}const p=byId(card.dataset.view);if(p)viewProduct(p)}}
 // Keep reads retryable; do not replay a write whose outcome is unknown.
 function connectionNotice(show,message){
  let bar=document.getElementById("local-connection-warning");
@@ -33,7 +35,7 @@ async function apiRequest(url,options={}){
  if(localDesk)connectionNotice(false,"");return d;
 }
 if(localDesk)setInterval(async()=>{try{const r=await fetch("/api/health",{signal:AbortSignal.timeout(4000)});const d=await r.json();if(!r.ok||!d.ok)throw Error();if(managing&&!d.authenticated){connectionNotice(true,"Session expirée. Rouvrez la gestion depuis AB Gestion.");return}connectionNotice(false,"")}catch{connectionNotice(true,"Service local indisponible. Gardez AB Gestion ouvert, puis cliquez sur Redémarrer le service si nécessaire.")}},7000);
-async function refresh(){const d=await apiRequest("/api/store");products=d.products;orders=d.orders;isAdmin=d.isAdmin;$("admin").hidden=!isAdmin;persist();render();if(managing)management()}
+async function refresh(){const d=await apiRequest("/api/store");products=d.products;orders=d.orders;isAdmin=d.isAdmin;$("admin").hidden=!isAdmin;persist();render();syncProductFromHash();if(managing)management()}
 async function post(b){return apiRequest("/api/store",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)})}
 function modal(title,html){$("title").textContent=title;$("body").innerHTML=html;$("error").textContent="";if(!$("modal").open)$("modal").showModal()}
 $("close").onclick=()=>$("modal").close();$("query").oninput=render;
@@ -59,38 +61,85 @@ function basket(){
  if(entries.length){$("body").insertAdjacentHTML("beforeend",'<div class="order-total"><span>Total des articles</span><strong>'+money(total)+'</strong></div>');const next=btn("Passer commande",checkout,"primary");next.disabled=!valid;$("body").append(next)}
 }
 $("basket").onclick=basket;
-function checkout(){
- const entries=cartEntries();
- if(!entries.length||entries.some(x=>!x.product||x.qty>x.product.stock||meta(x.product).published===false)){basket();return}
+function buyNow(p,qty=1){
+ if(!p||meta(p).published===false||p.stock<qty||qty<1){toast("Stock disponible insuffisant");return}
+ requestId=crypto.randomUUID();
+ checkout([{product:p,qty,id:p.id}]);
+}
+function checkout(customEntries=null){
+ const isDirectBuy=Array.isArray(customEntries);
+ const entries=isDirectBuy?customEntries:cartEntries();
+ if(!entries.length||entries.some(x=>!x.product||x.qty>x.product.stock||meta(x.product).published===false)){if(isDirectBuy)toast("Stock disponible insuffisant");else basket();return}
  const lines=entries.map(x=>({id:x.id,qty:x.qty,price:x.product.price}));
  const total=lines.reduce((sum,line)=>sum+line.qty*line.price,0);
  const summary='<details class="checkout-summary"><summary>Récapitulatif · '+money(total)+'</summary>'+entries.map(x=>'<p>'+esc(x.product.name)+' × '+x.qty+' · '+money(x.qty*x.product.price)+'</p>').join("")+'</details>';
- modal("Finaliser ma commande",summary+'<form class="fields"><label>Nom et prénom<input name="customer" autocomplete="name" maxlength="100" required></label><label>Numéro de téléphone<input name="phone" type="tel" autocomplete="tel" placeholder="0550 00 00 00" required></label><label>Mode de réception<select name="mode"><option>Retrait</option><option>Livraison</option></select></label><fieldset id="addr" hidden disabled><legend>Adresse de livraison</legend><div class="formgrid"><label>Wilaya<input name="wilaya" autocomplete="address-level1" maxlength="60" required></label><label>Commune<input name="commune" autocomplete="address-level2" maxlength="60" required></label></div><label>Rue, numéro et bâtiment<textarea name="street" autocomplete="street-address" maxlength="170" required></textarea></label></fieldset><p class="muted" id="terms">Paiement au retrait en magasin.</p><button class="primary">Confirmer ma commande</button></form>');
+ modal("Finaliser ma commande",summary+'<form class="fields"><label>Nom et prénom<input name="customer" autocomplete="name" maxlength="100" required></label><label>Numéro de téléphone<input name="phone" type="tel" autocomplete="tel" placeholder="0550 00 00 00" required></label><fieldset id="addr"><legend>Adresse</legend><div class="formgrid"><label>Wilaya<input name="wilaya" autocomplete="address-level1" maxlength="60" required></label><label>Commune<input name="commune" autocomplete="address-level2" maxlength="60" required></label></div><label>Rue, numéro et bâtiment<textarea name="street" autocomplete="street-address" maxlength="170" required></textarea></label></fieldset><p class="muted" id="terms">Paiement à la réception. Le magasin vous contactera pour confirmer votre commande.</p><button class="primary">Confirmer ma commande</button></form>');
  const f=$("body").querySelector("form"),submit=f.querySelector("button");
- f.elements.mode.onchange=()=>{const delivery=f.elements.mode.value==="Livraison";$("addr").hidden=$("addr").disabled=!delivery;$("terms").textContent=delivery?"Total des articles hors livraison. Le magasin vous communiquera les frais par téléphone avant expédition. Paiement à la réception.":"Paiement au retrait en magasin."};
  f.onsubmit=async e=>{
   e.preventDefault();
   const phone=f.elements.phone.value.replace(/[\s().-]/g,"").replace(/^(?:\+213|00213)/,"0");
   if(!/^0[567]\d{8}$/.test(phone)){$("error").textContent="Vérifiez votre numéro mobile algérien.";return}
-  const mode=f.elements.mode.value;
-  const address=mode==="Livraison"?[f.elements.street,f.elements.commune,f.elements.wilaya].map(x=>x.value.trim()).join(", "):"";
+  const address=[f.elements.street,f.elements.commune,f.elements.wilaya].map(x=>x.value.trim()).join(", ");
   submit.disabled=true;
   try{
-   const res=await post({action:"order",id:requestId,customer:f.elements.customer.value.trim(),phone,mode,address,lines});
-   cart={};persist();requestId=crypto.randomUUID();
-   modal("Commande enregistrée",'<div class="confirmation"><p>Référence de commande</p><strong>'+esc(res.id.slice(0,8).toUpperCase())+'</strong></div><div class="order-total"><span>Total des articles</span><strong>'+money(total)+'</strong></div><p>'+esc(mode)+(address?" · "+esc(address):"")+'</p><p class="muted">Le magasin vous contactera au '+esc(phone)+' pour confirmer votre commande.</p>');
+   const res=await post({action:"order",id:requestId,customer:f.elements.customer.value.trim(),phone,mode:"Livraison",address,lines});
+   if(!isDirectBuy){cart={};persist()}
+   requestId=crypto.randomUUID();
+   modal("Commande enregistrée",'<div class="confirmation"><p>Référence de commande</p><strong>'+esc(res.id.slice(0,8).toUpperCase())+'</strong></div><div class="order-total"><span>Total des articles</span><strong>'+money(total)+'</strong></div><p>'+esc(address)+'</p><p class="muted">Le magasin vous contactera au '+esc(phone)+' pour confirmer votre commande.</p>');
    $("body").append(btn("Continuer mes achats",()=>$("modal").close(),"primary"));await refresh().catch(()=>{});
-  }catch(err){await refresh().catch(()=>{});$("error").textContent=err.message;const back=btn("Revoir mon panier",basket);back.type="button";if(!f.querySelector(".outline"))f.append(back);submit.disabled=false}
+  }catch(err){await refresh().catch(()=>{});$("error").textContent=err.message;if(!isDirectBuy){const back=btn("Revoir mon panier",basket);back.type="button";if(!f.querySelector(".outline"))f.append(back)}submit.disabled=false}
  };
 }
+function closeProductPage(clearHash=true){
+ activeProductId=null;
+ if($("product-page"))$("product-page").hidden=true;
+ if($("catalogue"))$("catalogue").hidden=false;
+ if(clearHash&&location.hash.startsWith("#produit="))history.replaceState(null,"","#catalogue");
+}
+function syncProductFromHash(){
+ if(location.hash.startsWith("#produit=")){
+  const id=decodeURIComponent(location.hash.slice(9));
+  const p=byId(id);
+  if(p&&meta(p).published!==false){viewProduct(p,false);return}
+ }
+ if(activeProductId){
+  const p=byId(activeProductId);
+  if(p&&meta(p).published!==false){viewProduct(p,false);return}
+  closeProductPage(true);
+ }
+}
+window.addEventListener("hashchange",()=>{if(!managing)syncProductFromHash()});
 function switchView(v){managing=v;$("management").hidden=!v;$("store").hidden=v;$("admin").classList.toggle("current",v);$("home").classList.toggle("current",!v);if(v)management();window.scrollTo(0,0)}
-$("home").onclick=()=>switchView(false);$("admin").onclick=()=>switchView(true);
+$("home").onclick=()=>{closeProductPage(true);switchView(false)};$("admin").onclick=()=>switchView(true);
 const generalFields=[["brand","Marque"],["model","Modèle"],["sku","Référence interne / SKU"],["barcode","Code-barres"],["color","Couleur"],["condition","État"],["warranty","Garantie"]];
 const scooterFields=[["motor","Puissance (W)"],["range","Autonomie (km)"],["battery","Batterie (V / Ah)"],["speed","Vitesse maximale (km/h)"],["charge","Temps de charge"],["weight","Poids (kg)"],["load","Charge maximale (kg)"],["wheels","Pneus / dimensions"],["brakes","Freinage"]];
 const sellingFields=[["cost","Prix d’achat (DA)","number"],["oldPrice","Ancien prix (DA)","number"],["threshold","Seuil d’alerte","number"],["supplier","Fournisseur"]];
 const fields=items=>items.map(([k,label,type])=>'<label>'+label+'<input name="'+k+'" type="'+(type||"text")+'" '+(type?"min=0 step=1":"maxlength=200")+'></label>').join("");
 function displayFields(p){const m=meta(p);return [...generalFields,...(p.category==="Trottinettes"?scooterFields:[["compatibility","Compatibilité"]])].filter(([k])=>m[k]).map(([k,l])=>'<div><span>'+l+'</span><strong>'+esc(m[k])+'</strong></div>').join("")}
-function viewProduct(p){const m=meta(p);modal(p.name,'<div class="gallery"><img id="featured" src="'+esc(img(p))+'"><div id="thumbs"></div></div><div class="row"><strong class="total">'+money(p.price)+'</strong><span class="stockflag">'+p.stock+' disponible(s)</span></div><p>'+esc(p.detail)+'</p><div class="specs">'+displayFields(p)+'</div>');for(const src of [img(p),...(m.photos||[])]){const b=document.createElement("button");b.innerHTML='<img src="'+esc(src)+'">';b.onclick=()=>$("featured").src=src;$("thumbs").append(b)}const b=btn("Ajouter au panier",()=>{change(p.id,1);toast("Panier mis à jour")},"primary");b.disabled=!p.stock;$("body").append(b)}
+function viewProduct(p,pushHash=true){
+ if(!p)return;
+ activeProductId=p.id;
+ const m=meta(p);
+ const targetHash="#produit="+encodeURIComponent(p.id);
+ if(pushHash&&location.hash!==targetHash)location.hash=targetHash;
+ $("catalogue").hidden=true;
+ const page=$("product-page");
+ page.hidden=false;
+ const oldPrice=Number(m.oldPrice);
+ const priceHtml='<strong class="product-price">'+money(p.price)+'</strong>'+(oldPrice>p.price?'<s class="old-price">'+money(oldPrice)+'</s>':'');
+ const specsHtml=displayFields(p);
+ page.innerHTML='<div class="product-page-top"><button type="button" class="outline" id="back-to-catalog">← Retour au catalogue</button></div><div class="product-page-grid"><div class="gallery product-gallery"><img id="featured" src="'+esc(img(p))+'" alt="'+esc(p.name)+'"><div id="thumbs"></div></div><div class="product-info"><div class="type">'+(p.category==="Trottinettes"?"TROTTINETTE":"ACCESSOIRE")+'</div><h1>'+esc(p.name)+'</h1><div class="product-price-row"><div>'+priceHtml+'</div><span class="stockflag">'+(p.stock>0?p.stock+' disponible(s)':'Rupture de stock')+'</span></div><p class="product-desc">'+esc(p.detail)+'</p><div class="product-actions"><div class="qty-picker" '+(p.stock?'':'hidden')+'><button type="button" class="step" id="qty-minus" aria-label="Diminuer la quantité">−</button><strong id="qty-val">1</strong><button type="button" class="step" id="qty-plus" aria-label="Augmenter la quantité">+</button></div><button type="button" class="primary buy-now" id="buy-now" '+(p.stock?'':'disabled')+'>Acheter</button><button type="button" class="cart-icon-btn" id="add-to-cart" aria-label="Ajouter au panier" title="Ajouter au panier" '+(p.stock?'':'disabled')+'>'+cartSvg+'<span>Ajouter au panier</span></button></div>'+(specsHtml?'<div class="product-specs-block"><h3>Informations et caractéristiques</h3><div class="specs">'+specsHtml+'</div></div>':'')+'</div></div>';
+ $("back-to-catalog").onclick=()=>{closeProductPage(true);window.scrollTo(0,0)};
+ for(const src of [img(p),...(m.photos||[])]){const b=document.createElement("button");b.type="button";b.innerHTML='<img src="'+esc(src)+'" alt="">';b.onclick=()=>$("featured").src=src;$("thumbs").append(b)}
+ let qty=1;
+ if(p.stock>0){
+  $("qty-minus").onclick=()=>{if(qty>1){qty--;$("qty-val").textContent=String(qty)}};
+  $("qty-plus").onclick=()=>{if(qty<p.stock){qty++;$("qty-val").textContent=String(qty)}else toast("Stock disponible atteint")};
+ }
+ $("buy-now").onclick=()=>buyNow(p,qty);
+ $("add-to-cart").onclick=()=>{const before=cart[p.id]||0;change(p.id,qty);if((cart[p.id]||0)>before)toast("Produit ajouté au panier")};
+ window.scrollTo(0,0);
+}
 let adminTab="Produits",adminQuery="";
 function management(){if(!isAdmin)return;const m=$("management");const low=products.filter(p=>p.stock<=Number(meta(p).threshold??2));m.innerHTML='<div class="admin-layout"><aside><div class="kicker">ADMINISTRATION</div><h2>AB Trottinettes 16</h2><div id="tabs"></div><button id="export" class="outline">Exporter CSV</button></aside><section><div class="row"><div><div class="kicker">ESPACE GÉRANT</div><h1>'+adminTab+'</h1></div><button class="primary" id="new">+ Nouvel article</button></div><div class="stats"><article>Références<strong>'+products.length+'</strong></article><article>Unités en stock<strong>'+products.reduce((n,p)=>n+p.stock,0)+'</strong></article><article>Stock faible<strong>'+low.length+'</strong></article><article>Commandes en attente<strong>'+orders.filter(o=>o.status==="Nouvelle").length+'</strong></article></div><div class="row"><h2>'+adminTab+'</h2><input class="adminsearch" id="adminquery" placeholder="Rechercher..." value="'+esc(adminQuery)+'"></div><div id="records"></div></section></div>';for(const tab of ["Produits","Stock faible","Commandes"]){$("tabs").append(btn(tab,()=>{adminTab=tab;adminQuery="";management()},tab===adminTab?"selected":""))}$("new").onclick=()=>product();$("adminquery").oninput=e=>{adminQuery=e.target.value;records()};$("export").onclick=exportCSV;records()}
 let adminCategory="Toutes",adminAvailability="Tous",adminSort="name";
