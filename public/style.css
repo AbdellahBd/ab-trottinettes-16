@@ -99,8 +99,8 @@ body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bot
 @media(max-width:720px){.fields input,.fields select,.fields textarea{font-size:16px}.desktop-mode .desktop-shell aside{padding-top:max(12px,env(safe-area-inset-top))}.desktop-mode .desk-nav{padding-bottom:4px;-webkit-overflow-scrolling:touch}.desktop-mode .desk-nav button{min-height:44px}.desktop-mode .desk-actions{flex-wrap:wrap}.desktop-mode .desk-actions button{min-height:40px}}
 .bar,main,#management,footer{max-width:1600px;margin:auto;padding:0 5vw}
 .card{display:flex;flex-direction:column}
-.card .productimage{height:220px;padding:38px 14px 14px}
-.productimage img{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block}
+.card .productimage{height:220px;padding:38px 14px 14px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.productimage img{width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;display:block}
 .cardtext{flex:1;display:flex;flex-direction:column;padding:18px}
 .cardfoot{margin-top:auto;padding-top:14px}
 #thumbs{flex-wrap:wrap}
@@ -111,13 +111,14 @@ body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bot
 .primary:disabled,.buy-card:disabled,.plus:disabled,.cart-icon-btn:disabled{opacity:.55;cursor:not-allowed;background:#cbd5e1;color:#475569;border-color:#cbd5e1}
 @media(max-width:900px){#cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}
 @media(max-width:640px){
- .bar,main,#management,footer{padding-left:16px;padding-right:16px}
- .bar{height:64px;gap:10px}
- .brand{font-size:15px;white-space:nowrap;flex-shrink:0;gap:8px}
+ .bar,main,#management,footer{padding-left:12px;padding-right:12px}
+ .bar{height:58px;gap:8px}
+ .brand{font-size:13.5px;letter-spacing:-.4px;white-space:nowrap;flex-shrink:0;gap:6px}
  .brand .thin{max-width:none}
- .brand-photo{width:38px;height:38px;border-radius:8px}
- .bar nav{margin-left:auto;gap:8px;font-size:14px}
- .basket{margin-left:0;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center;gap:6px;padding:8px 12px;font-size:13px}
+ .brand-photo{width:32px;height:32px;border-radius:8px}
+ .bar nav{margin-left:auto;gap:6px;font-size:13px}
+ nav button{padding:3px 4px}
+ .basket{margin-left:0;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center;gap:5px;padding:7px 10px;font-size:12.5px}
  .basket b{margin-left:0}
  #catalogue{margin-top:16px}
  .cathead{align-items:stretch;flex-direction:column;gap:12px}
@@ -127,7 +128,7 @@ body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bot
  #filters{flex-wrap:wrap;margin:12px 0 4px}
  .catalogtools{flex-wrap:nowrap;align-items:center}
  #cards{grid-template-columns:1fr;gap:14px}
- .card .productimage{height:200px;padding:38px 16px 14px}
+ .card .productimage{height:210px;padding:38px 16px 14px}
  .cardtext{padding:16px}
  .card h3{font-size:20px}
  .cardfoot{flex-wrap:nowrap}
@@ -135,5 +136,6 @@ body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bot
  .buy-card{padding:9px 14px;font-size:14px}
  .plus{width:40px;height:40px}
  .product-gallery #featured{height:clamp(220px,65vw,360px);padding:14px}
+ .product-actions .cart-icon-btn{width:100%;justify-content:center}
  footer{flex-direction:column;align-items:center;text-align:center;gap:8px;font-size:13px;padding-top:20px;padding-bottom:20px}
 }
