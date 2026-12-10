@@ -1,8 +1,8 @@
 const $=id=>document.getElementById(id), esc=v=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),money=v=>new Intl.NumberFormat("fr-FR").format(v)+" DA";
-let products=[],orders=[],isAdmin=false,filter="Tous",cart={},managing=false,timer;
+let products=[],orders=[],isAdmin=false,storeLoaded=false,filter="Tous",cart={},managing=false,timer;
 try{cart=JSON.parse(localStorage.getItem("volt-cart"))||{}}catch{}
 const categories=["Trottinettes","Accessoires"],photos=["city","pro","helmet","lock"],byId=id=>products.find(p=>p.id===id);
-function toast(t){$("notice").textContent=t;clearTimeout(timer);timer=setTimeout(()=>$("notice").textContent="",2300)}
+function toast(t){if($("modal")?.open&&$("error")){$("error").textContent=t;return}$("notice").textContent=t;clearTimeout(timer);timer=setTimeout(()=>$("notice").textContent="",2300)}
 function persist(){localStorage.setItem("volt-cart",JSON.stringify(cart));$("count").textContent=Object.values(cart).reduce((s,v)=>s+v,0)}
 let requestId=crypto.randomUUID();function change(id,d){const p=byId(id);if(!p)return;const n=(cart[id]||0)+d;if(d>0 && n>p.stock){toast("Stock disponible atteint");return}if(n<=0)delete cart[id];else cart[id]=n;requestId=crypto.randomUUID();persist()}
 function btn(label,fn,cls="outline"){const b=document.createElement("button");b.textContent=label;b.className=cls;b.onclick=fn;return b}
@@ -35,7 +35,7 @@ async function apiRequest(url,options={}){
  if(localDesk)connectionNotice(false,"");return d;
 }
 if(localDesk)setInterval(async()=>{try{const r=await fetch("/api/health",{signal:AbortSignal.timeout(4000)});const d=await r.json();if(!r.ok||!d.ok)throw Error();if(managing&&!d.authenticated){connectionNotice(true,"Session expirée. Rouvrez la gestion depuis AB Gestion.");return}connectionNotice(false,"")}catch{connectionNotice(true,"Service local indisponible. Gardez AB Gestion ouvert, puis cliquez sur Redémarrer le service si nécessaire.")}},7000);
-async function refresh(){const d=await apiRequest("/api/store");products=d.products;orders=d.orders;isAdmin=d.isAdmin;$("admin").hidden=!isAdmin;persist();render();syncProductFromHash();if(managing)management()}
+async function refresh(){const d=await apiRequest("/api/store");products=d.products;orders=d.orders;isAdmin=d.isAdmin;storeLoaded=true;$("admin").hidden=!isAdmin;persist();render();syncProductFromHash();if(managing)management()}
 async function post(b){return apiRequest("/api/store",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)})}
 function modal(title,html){$("title").textContent=title;$("body").innerHTML=html;$("error").textContent="";if(!$("modal").open)$("modal").showModal()}
 $("close").onclick=()=>$("modal").close();$("query").oninput=render;
@@ -197,3 +197,5 @@ f.addEventListener("input",()=>updateArticlePreview(f,gallery));f.addEventListen
 function thumbs(){updateArticlePreview(f,gallery);$("uploads").innerHTML="";gallery.forEach((src,i)=>{const el=document.createElement("div");el.innerHTML='<img src="'+esc(src)+'"><span>'+(i===0?"Principale":"Photo "+(i+1))+'</span>';const b=btn("Supprimer",()=>{gallery.splice(i,1);thumbs()});b.type="button";el.append(b);$("uploads").append(el)})}thumbs();$("files").onchange=async()=>{const files=[...$("files").files];if(files.length+gallery.length>5){toast("Maximum 5 photos");return}const save=f.querySelector(".save");save.disabled=true;try{for(const file of files){const prepared=await prepareCatalogPhoto(file);if(prepared){gallery.push(prepared);thumbs()}}}catch(e){$("error").textContent=e.message}finally{save.disabled=false;$("files").value=""}};
 f.onsubmit=async e=>{e.preventDefault();const b=Object.fromEntries(new FormData(f));const save=f.querySelector(".save");save.disabled=true;const extra={};for(const [k] of [...generalFields,...scooterFields,...sellingFields,["compatibility"]])extra[k]=b[k];extra.published=b.published==="true";extra.photos=gallery.slice(1).filter(s=>s.startsWith("data:image/"));const photo=gallery[0]?.startsWith("data:image/")?gallery[0]:gallery[0]?.split("/").pop()?.replace(".png","")||(b.category==="Trottinettes"?"city":"helmet");try{await post({action:"product",id:p.id,original:p.stock,name:b.name,detail:b.detail,category:b.category,stock:+b.stock,price:+b.price,photo,meta:extra});await refresh();$("modal").close();toast("Article enregistré")}catch(e){$("error").textContent=e.message}finally{save.disabled=false}}}
 refresh().catch(e=>{$("cards").textContent=e.message});
+if(!localDesk&&$("cloud-login")){$("cloud-login").hidden=false;$("cloud-login").onclick=()=>{if(isAdmin)switchView(true);else if(typeof openAdminLogin==="function")openAdminLogin()}}
+if(!localDesk&&"serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});

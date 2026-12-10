@@ -1,0 +1,21 @@
+{
+  "name": "AB Trottinettes 16 — Gestion",
+  "short_name": "AB Gestion",
+  "start_url": "/gestion",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#17243a",
+  "theme_color": "#17243a",
+  "icons": [
+    {
+      "src": "/photos/ab-logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/photos/ab-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
